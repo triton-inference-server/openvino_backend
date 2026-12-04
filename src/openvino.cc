@@ -421,18 +421,37 @@ ModelState::ParseParameterHelper(
   return nullptr;
 }
 
+namespace {
+
+// Returns the comma-separated list of OpenVINO devices, enumerated only once
+// per process. Enumerating devices initializes every plugin, and the NPU
+// plugin calls Level Zero's zeInitDrivers(). When the Level Zero loader is
+// installed (Ubuntu 26.04 pulls libze1 in through libhwloc-plugins), the
+// second ov::Core to enumerate devices crashes inside zeInitDrivers(). Each
+// model owns its own ov::Core, so let only the first one enumerate.
+const std::string&
+AvailableDevices(ov::Core& core)
+{
+  static std::once_flag once;
+  static std::string devices;
+  std::call_once(once, [&core]() {
+    std::stringstream list_of_devices;
+    for (auto& element : core.get_available_devices()) {
+      list_of_devices << element << ",";
+    }
+    devices = list_of_devices.str();
+  });
+  return devices;
+}
+
+}  // namespace
+
 TRITONSERVER_Error*
 ModelState::ConfigureOpenvinoCore()
 {
-  auto availableDevices = ov_core_.get_available_devices();
-  std::stringstream list_of_devices;
-
-  for (auto& element : availableDevices) {
-    list_of_devices << element << ",";
-  }
   LOG_MESSAGE(
       TRITONSERVER_LOG_VERBOSE,
-      (std::string("Available OpenVINO devices: " + list_of_devices.str()))
+      (std::string("Available OpenVINO devices: ") + AvailableDevices(ov_core_))
           .c_str());
   for (auto&& item : config_) {
     std::string device_name = item.first;
